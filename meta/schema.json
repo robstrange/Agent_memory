@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Central Agent Memory Frontmatter Schema",
+  "oneOf": [
+    {
+      "title": "CanonicalMemoryDocument",
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "namespace",
+        "tier",
+        "category",
+        "status",
+        "tags",
+        "created_at",
+        "updated_at",
+        "sources",
+        "summary"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "namespace": { "enum": ["shared", "personal", "work"] },
+        "tier": { "enum": ["hot", "cold"] },
+        "category": {
+          "enum": [
+            "guidance",
+            "people",
+            "projects",
+            "decisions",
+            "journal",
+            "meetings",
+            "research",
+            "transcripts"
+          ]
+        },
+        "status": { "enum": ["active", "superseded", "archived"] },
+        "superseded_by": { "type": ["string", "null"] },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "sources": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "archive_path": { "type": ["string", "null"] },
+        "summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    {
+      "title": "StagingInboxEntry",
+      "type": "object",
+      "required": [
+        "id",
+        "namespace",
+        "suggested_category",
+        "source_client",
+        "captured_at",
+        "confidence",
+        "is_transcript"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "namespace": { "enum": ["shared", "personal", "work"] },
+        "suggested_category": {
+          "enum": [
+            "guidance",
+            "people",
+            "projects",
+            "decisions",
+            "journal",
+            "meetings",
+            "research",
+            "transcripts"
+          ]
+        },
+        "source_client": { "type": "string", "minLength": 1 },
+        "source_device": { "type": ["string", "null"] },
+        "captured_at": { "type": "string", "format": "date-time" },
+        "confidence": { "enum": ["high", "medium", "low"] },
+        "is_transcript": { "type": "boolean" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+# Environment & local state
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local SQLite indexes, locks, and archives
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.lock
+state/
+archive/
+
+# macOS
+.DS_Store
