@@ -1,4 +1,4 @@
-"""Command-line interface for validating, scanning, and staging memory entries."""
+"""Command-line interface for validating, indexing, searching, and serving memory."""
 
 from __future__ import annotations
 
@@ -7,12 +7,17 @@ import datetime as dt
 import re
 import sys
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
-from .config import ALL_CATEGORIES, CONFIDENCE_LEVELS, NAMESPACES
+from .auth import generate_tokens
+from .config import ALL_CATEGORIES, CONFIDENCE_LEVELS, MemoryConfig, NAMESPACES, SCOPE_READ_MAP
+from .embeddings import create_embedding_provider
 from .frontmatter import dump_frontmatter
+from .indexer import HybridIndex
 from .redact import redact_text, scan_repo
 from .schema import validate_repo
+from .service import MemoryService
 
 SAFE_CLIENT_RE = re.compile(r"[^a-z0-9-]+")
 
@@ -85,10 +90,71 @@ def _cmd_new_inbox_note(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_index(repo_path: Path, full: bool) -> int:
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    provider = create_embedding_provider(config)
+    index = HybridIndex(config.index_db_path, embedding_provider=provider)
+    try:
+        stats = index.index_repo(
+            config.repo_dir,
+            archive_dir=config.archive_dir,
+            force=full,
+        )
+    finally:
+        index.close()
+
+    print(
+        f"Indexed: {stats.indexed} | Skipped: {stats.skipped} | Deleted: {stats.deleted} | "
+        f"Embeddings computed: {stats.embeddings_computed} (reused: {stats.embeddings_reused}) | "
+        f"Backend: {stats.vec_backend} | DB: {config.index_db_path}"
+    )
+    return 0
+
+
+def _cmd_search(repo_path: Path, query: str, scope: str, limit: int) -> int:
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    provider = create_embedding_provider(config)
+    index = HybridIndex(config.index_db_path, embedding_provider=provider)
+    try:
+        if index.get_status()["total_docs"] == 0:
+            index.index_repo(config.repo_dir, archive_dir=config.archive_dir)
+        service = MemoryService(config=config, index=index, git_sync=False)
+        res = service.search_memory(scope=scope, query=query, limit=limit)
+    finally:
+        index.close()
+
+    print(f"Found {res['count']} hit(s) in {res['searched_namespaces']}:")
+    for idx, hit in enumerate(res["hits"], start=1):
+        print(
+            f"{idx}. [{hit['namespace']}/{hit['category']}] {hit['title']} "
+            f"(score={hit['score']}, path={hit['path']})"
+        )
+        print(f"   {hit['snippet']}")
+    return 0
+
+
+def _cmd_serve(repo_path: Path, host: str | None, port: int | None) -> int:
+    from .mcp_server import run_server
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    if host:
+        config = replace(config, mcp_host=host)
+    if port is not None:
+        config = replace(config, mcp_port=port)
+    run_server(config)
+    return 0
+
+
+def _cmd_generate_tokens() -> int:
+    for key, val in generate_tokens().items():
+        print(f'{key}="{val}"')
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-memory",
-        description="Central Agent Memory validation, secret scanning, and inbox CLI.",
+        description="Central Agent Memory validation, indexing, search, and MCP server CLI.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -109,6 +175,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_note.add_argument("--tag", dest="tags", action="append", default=[], help="Tag (repeatable)")
     p_note.add_argument("--transcript", action="store_true", help="Mark entry as a raw transcript")
 
+    p_idx = sub.add_parser("index", help="Build or incrementally update the local hybrid SQLite index.")
+    p_idx.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_idx.add_argument("--full", action="store_true", help="Force re-index all documents")
+
+    p_search = sub.add_parser("search", help="Run a hybrid search query against the local index.")
+    p_search.add_argument("query", help="Search query string")
+    p_search.add_argument("--repo", default=".", help="Path to memory repository (default: .)")
+    p_search.add_argument("--scope", default="all", choices=tuple(SCOPE_READ_MAP))
+    p_search.add_argument("--limit", type=int, default=8)
+
+    p_serve = sub.add_parser("serve", help="Start the local Tailscale Remote MCP HTTP server.")
+    p_serve.add_argument("--repo", default=".", help="Path to memory repository (default: .)")
+    p_serve.add_argument("--host", default=None, help="Bind host override (default from config: 127.0.0.1)")
+    p_serve.add_argument("--port", type=int, default=None, help="Bind port override (default from config: 8765)")
+
+    sub.add_parser("generate-tokens", help="Generate fresh scoped Bearer tokens for .env.")
+
     return parser
 
 
@@ -122,6 +205,14 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_scan_secrets(Path(args.repo))
     if args.command == "new-inbox-note":
         return _cmd_new_inbox_note(args)
+    if args.command == "index":
+        return _cmd_index(Path(args.repo), full=bool(args.full))
+    if args.command == "search":
+        return _cmd_search(Path(args.repo), query=args.query, scope=args.scope, limit=args.limit)
+    if args.command == "serve":
+        return _cmd_serve(Path(args.repo), host=args.host, port=args.port)
+    if args.command == "generate-tokens":
+        return _cmd_generate_tokens()
 
     parser.print_help()
     return 2

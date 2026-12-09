@@ -50,6 +50,20 @@ class MemoryConfig:
     google_account: str
     mcp_host: str
     mcp_port: int
+    gemini_api_key: str = ""
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dim: int = 768
+    mcp_token_work: str = ""
+    mcp_token_personal: str = ""
+    mcp_token_all: str = ""
+
+    @property
+    def index_db_path(self) -> Path:
+        return self.state_dir / "memory-index.db"
+
+    @property
+    def lock_path(self) -> Path:
+        return self.state_dir / "repo.lock"
 
     @classmethod
     def from_env(cls, repo_dir: Path | None = None) -> "MemoryConfig":
@@ -59,8 +73,12 @@ class MemoryConfig:
         )
         dotenv_vals = _load_dotenv(base_repo / ".env")
 
-        def get(key: str, default: str) -> str:
-            return os.environ.get(key) or dotenv_vals.get(key) or default
+        def get(key: str, default: str = "") -> str:
+            if key in os.environ and os.environ[key] != "":
+                return os.environ[key]
+            if key in dotenv_vals and dotenv_vals[key] != "":
+                return dotenv_vals[key]
+            return default
 
         resolved_repo = Path(get("AGENT_MEMORY_REPO_DIR", str(base_repo))).expanduser()
         return cls(
@@ -75,4 +93,10 @@ class MemoryConfig:
             google_account=get("AGENT_MEMORY_GOOGLE_ACCOUNT", "robstrange@gmail.com"),
             mcp_host=get("MCP_HOST", "127.0.0.1"),
             mcp_port=int(get("MCP_PORT", "8765")),
+            gemini_api_key=get("GEMINI_API_KEY", ""),
+            embedding_model=get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
+            embedding_dim=int(get("GEMINI_EMBEDDING_DIM", "768")),
+            mcp_token_work=get("MCP_TOKEN_WORK", ""),
+            mcp_token_personal=get("MCP_TOKEN_PERSONAL", ""),
+            mcp_token_all=get("MCP_TOKEN_ALL", ""),
         )
