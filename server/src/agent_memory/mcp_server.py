@@ -1,4 +1,4 @@
-"""Scoped Remote MCP HTTP server (FastMCP + Starlette + Tailscale Serve)."""
+"""Scoped Remote MCP HTTP server (MCPServer + Starlette + Tailscale Serve)."""
 
 from __future__ import annotations
 
@@ -15,10 +15,17 @@ from .service import MemoryService
 class _BearerAuthASGI:
     """ASGI middleware enforcing 1-to-1 scoped Bearer token authentication."""
 
-    def __init__(self, app: Any, scope_name: str, auth: ScopeAuth) -> None:
+    def __init__(
+        self,
+        app: Any,
+        scope_name: str,
+        auth: ScopeAuth,
+        canonical_path: str | None = None,
+    ) -> None:
         self.app = app
         self.scope_name = scope_name
         self.auth = auth
+        self.canonical_path = canonical_path
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") != "http":
@@ -42,28 +49,19 @@ class _BearerAuthASGI:
             await response(scope, receive, send)
             return
 
+        if self.canonical_path and scope.get("path") == f"{self.canonical_path}/":
+            scope = dict(scope)
+            scope["path"] = self.canonical_path
+            if scope.get("raw_path") == f"{self.canonical_path}/".encode("latin-1"):
+                scope["raw_path"] = self.canonical_path.encode("latin-1")
+
         await self.app(scope, receive, send)
 
 
 def _build_scoped_mcp(scope_name: str, service: MemoryService):
-    from mcp.server.fastmcp import FastMCP  # type: ignore
+    from mcp.server.mcpserver import MCPServer  # type: ignore
 
-    kwargs: dict[str, Any] = {
-        "stateless_http": True,
-        "json_response": True,
-        "streamable_http_path": "/",
-    }
-    try:
-        from mcp.server.transport_security import TransportSecuritySettings  # type: ignore
-
-        # Tailscale serve handles host routing and TLS inside the private tailnet.
-        kwargs["transport_security"] = TransportSecuritySettings(
-            enable_dns_rebinding_protection=False
-        )
-    except ImportError:
-        pass
-
-    mcp = FastMCP(f"agent-memory-{scope_name}", **kwargs)
+    mcp = MCPServer(f"agent-memory-{scope_name}")
 
     @mcp.tool()
     def get_guidance(topic: str | None = None, max_tokens: int = 2500) -> dict[str, Any]:
@@ -166,9 +164,10 @@ def _build_scoped_mcp(scope_name: str, service: MemoryService):
 
 def create_app(config: MemoryConfig, service: MemoryService | None = None):
     """Create the combined Starlette ASGI application mounting /mcp/{work,personal,all}."""
+    from mcp.server.transport_security import TransportSecuritySettings  # type: ignore
     from starlette.applications import Starlette  # type: ignore
     from starlette.responses import JSONResponse  # type: ignore
-    from starlette.routing import Mount, Route  # type: ignore
+    from starlette.routing import Route  # type: ignore
 
     if service is None:
         provider = create_embedding_provider(config)
@@ -181,6 +180,17 @@ def create_app(config: MemoryConfig, service: MemoryService | None = None):
         scope_name: _build_scoped_mcp(scope_name, service)
         for scope_name in SCOPE_READ_MAP
     }
+    # Tailscale serve handles host routing and TLS inside the private tailnet.
+    transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    sub_apps = {
+        scope_name: mcp.streamable_http_app(
+            streamable_http_path=f"/mcp/{scope_name}",
+            json_response=True,
+            stateless_http=True,
+            transport_security=transport_security,
+        )
+        for scope_name, mcp in mcp_instances.items()
+    }
 
     async def health(_request: Any) -> JSONResponse:
         status = service.index.get_status()
@@ -189,18 +199,23 @@ def create_app(config: MemoryConfig, service: MemoryService | None = None):
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette):
         async with contextlib.AsyncExitStack() as stack:
-            for mcp in mcp_instances.values():
-                await stack.enter_async_context(mcp.session_manager.run())
+            for sub_app in sub_apps.values():
+                await stack.enter_async_context(
+                    sub_app.router.lifespan_context(sub_app)
+                )
             yield
 
     routes = [Route("/health", health, methods=["GET"])]
-    for scope_name, mcp in mcp_instances.items():
+    for scope_name, sub_app in sub_apps.items():
+        canonical_path = f"/mcp/{scope_name}"
         protected_app = _BearerAuthASGI(
-            mcp.streamable_http_app(),
+            sub_app,
             scope_name=scope_name,
             auth=auth,
+            canonical_path=canonical_path,
         )
-        routes.append(Mount(f"/mcp/{scope_name}", app=protected_app))
+        routes.append(Route(canonical_path, endpoint=protected_app))
+        routes.append(Route(f"{canonical_path}/", endpoint=protected_app))
 
     return Starlette(routes=routes, lifespan=lifespan)
 

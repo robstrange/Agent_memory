@@ -25,40 +25,77 @@ ENV_FILE="${REPO_DIR}/.env"
 if [ ! -f "${ENV_FILE}" ]; then
   echo "Creating ${ENV_FILE} from .env.example with fresh Bearer tokens..."
   cp "${REPO_DIR}/.env.example" "${ENV_FILE}"
-  PYTHONPATH="${SERVER_DIR}/src" "${SERVER_DIR}/.venv/bin/python" - "${ENV_FILE}" "${REPO_DIR}" "${STATE_DIR}" "${ARCHIVE_DIR}" <<'PYEOF'
+else
+  echo "Updating ${ENV_FILE} (preserving existing values, filling missing keys)..."
+fi
+
+PYTHONPATH="${SERVER_DIR}/src" "${SERVER_DIR}/.venv/bin/python" - "${ENV_FILE}" "${REPO_DIR}/.env.example" "${REPO_DIR}" "${STATE_DIR}" "${ARCHIVE_DIR}" <<'PYEOF'
 import sys
 from pathlib import Path
 from agent_memory.auth import generate_tokens
+from agent_memory.config import _load_dotenv
 
 env_path = Path(sys.argv[1])
-repo_dir, state_dir, archive_dir = sys.argv[2], sys.argv[3], sys.argv[4]
-tokens = generate_tokens()
+example_path = Path(sys.argv[2])
+repo_dir, state_dir, archive_dir = sys.argv[3], sys.argv[4], sys.argv[5]
 
-lines = []
-for line in env_path.read_text(encoding="utf-8").splitlines():
-    if line.startswith("AGENT_MEMORY_REPO_DIR="):
-        lines.append(f'AGENT_MEMORY_REPO_DIR="{repo_dir}"')
-    elif line.startswith("AGENT_MEMORY_STATE_DIR="):
-        lines.append(f'AGENT_MEMORY_STATE_DIR="{state_dir}"')
-    elif line.startswith("AGENT_MEMORY_ARCHIVE_DIR="):
-        lines.append(f'AGENT_MEMORY_ARCHIVE_DIR="{archive_dir}"')
-    elif line.startswith("MCP_TOKEN_WORK="):
-        lines.append(f'MCP_TOKEN_WORK="{tokens["MCP_TOKEN_WORK"]}"')
-    elif line.startswith("MCP_TOKEN_PERSONAL="):
-        lines.append(f'MCP_TOKEN_PERSONAL="{tokens["MCP_TOKEN_PERSONAL"]}"')
-    elif line.startswith("MCP_TOKEN_ALL="):
-        lines.append(f'MCP_TOKEN_ALL="{tokens["MCP_TOKEN_ALL"]}"')
+existing = _load_dotenv(env_path)
+fresh_tokens = generate_tokens()
+defaults = {
+    "AGENT_MEMORY_REPO_DIR": repo_dir,
+    "AGENT_MEMORY_STATE_DIR": state_dir,
+    "AGENT_MEMORY_ARCHIVE_DIR": archive_dir,
+    "AGENT_MEMORY_NIGHTLY_TIME": "02:00",
+    "AGENT_MEMORY_GOOGLE_ACCOUNT": "robstrange@gmail.com",
+    "MCP_TOKEN_WORK": fresh_tokens["MCP_TOKEN_WORK"],
+    "MCP_TOKEN_PERSONAL": fresh_tokens["MCP_TOKEN_PERSONAL"],
+    "MCP_TOKEN_ALL": fresh_tokens["MCP_TOKEN_ALL"],
+    "MCP_HOST": "127.0.0.1",
+    "MCP_PORT": "8765",
+}
+
+template_lines = (
+    example_path.read_text(encoding="utf-8").splitlines()
+    if example_path.is_file()
+    else [f'{k}="{v}"' for k, v in defaults.items()]
+)
+
+seen_keys: set[str] = set()
+out_lines: list[str] = []
+added_tokens = False
+
+for raw_line in template_lines:
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        out_lines.append(raw_line)
+        continue
+    key, _ = stripped.split("=", 1)
+    key = key.strip()
+    seen_keys.add(key)
+    cur_val = existing.get(key, "")
+    if cur_val:
+        val = cur_val
+    elif key in defaults:
+        val = defaults[key]
+        if key.startswith("MCP_TOKEN_"):
+            added_tokens = True
     else:
-        lines.append(line)
+        val = ""
+    escaped = val.replace('"', '\\"')
+    out_lines.append(f'{key}="{escaped}"')
 
-env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+for key, val in existing.items():
+    if key not in seen_keys and val:
+        escaped = val.replace('"', '\\"')
+        out_lines.append(f'{key}="{escaped}"')
+
+env_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+if added_tokens:
+    print("Generated missing scoped MCP_TOKEN_* entries in .env.")
+if not existing.get("GEMINI_API_KEY"):
+    print("NOTE: Add GEMINI_API_KEY in .env for vector embeddings.")
 PYEOF
-  chmod 600 "${ENV_FILE}"
-  echo "Created ${ENV_FILE} (chmod 600). Add your GEMINI_API_KEY in ${ENV_FILE} for vector embeddings."
-else
-  chmod 600 "${ENV_FILE}"
-  echo "Using existing ${ENV_FILE}"
-fi
+chmod 600 "${ENV_FILE}"
 
 echo "Building initial hybrid SQLite index..."
 PYTHONPATH="${SERVER_DIR}/src" "${SERVER_DIR}/.venv/bin/python" -m agent_memory.cli index "${REPO_DIR}"
