@@ -47,6 +47,8 @@ defaults = {
     "AGENT_MEMORY_ARCHIVE_DIR": archive_dir,
     "AGENT_MEMORY_NIGHTLY_TIME": "02:00",
     "AGENT_MEMORY_GOOGLE_ACCOUNT": "robstrange@gmail.com",
+    "GEMINI_CONSOLIDATION_MODEL": "gemini-3.5-flash",
+    "AGENT_MEMORY_TRANSCRIPT_RETENTION_DAYS": "90",
     "MCP_TOKEN_WORK": fresh_tokens["MCP_TOKEN_WORK"],
     "MCP_TOKEN_PERSONAL": fresh_tokens["MCP_TOKEN_PERSONAL"],
     "MCP_TOKEN_ALL": fresh_tokens["MCP_TOKEN_ALL"],
@@ -100,23 +102,40 @@ chmod 600 "${ENV_FILE}"
 echo "Building initial hybrid SQLite index..."
 PYTHONPATH="${SERVER_DIR}/src" "${SERVER_DIR}/.venv/bin/python" -m agent_memory.cli index "${REPO_DIR}"
 
-echo "Installing launchd daemon at ${PLIST_DEST}..."
-"${SERVER_DIR}/.venv/bin/python" - "${PLIST_TEMPLATE}" "${PLIST_DEST}" "${SERVER_DIR}/.venv/bin/python" "${REPO_DIR}" "${STATE_DIR}" <<'PYEOF'
+echo "Installing launchd daemons in ${HOME}/Library/LaunchAgents..."
+PYTHONPATH="${SERVER_DIR}/src" "${SERVER_DIR}/.venv/bin/python" - "${SCRIPT_DIR}" "${HOME}/Library/LaunchAgents" "${SERVER_DIR}/.venv/bin/python" "${REPO_DIR}" "${STATE_DIR}" <<'PYEOF'
 import sys
 from pathlib import Path
+from agent_memory.config import MemoryConfig
 
-template_path, dest_path, python_bin, repo_dir, state_dir = sys.argv[1:]
-content = Path(template_path).read_text(encoding="utf-8")
-content = (
-    content.replace("__PYTHON_BIN__", python_bin)
-    .replace("__REPO_DIR__", repo_dir)
-    .replace("__STATE_DIR__", state_dir)
-)
-Path(dest_path).write_text(content, encoding="utf-8")
+script_dir, launch_dir, python_bin, repo_dir, state_dir = sys.argv[1:]
+cfg = MemoryConfig.from_env(repo_dir=Path(repo_dir))
+nightly_hour, nightly_minute = cfg.nightly_hour_minute
+
+templates = [
+    ("com.agentmemory.mcp.plist.template", "com.agentmemory.mcp.plist"),
+    ("com.agentmemory.sync.plist.template", "com.agentmemory.sync.plist"),
+    ("com.agentmemory.consolidate.plist.template", "com.agentmemory.consolidate.plist"),
+    ("com.agentmemory.archive.plist.template", "com.agentmemory.archive.plist"),
+]
+
+for src_name, dest_name in templates:
+    content = (Path(script_dir) / src_name).read_text(encoding="utf-8")
+    content = (
+        content.replace("__PYTHON_BIN__", python_bin)
+        .replace("__REPO_DIR__", repo_dir)
+        .replace("__STATE_DIR__", state_dir)
+        .replace("__NIGHTLY_HOUR__", str(nightly_hour))
+        .replace("__NIGHTLY_MINUTE__", str(nightly_minute))
+    )
+    (Path(launch_dir) / dest_name).write_text(content, encoding="utf-8")
 PYEOF
 
-launchctl bootout "gui/$(id -u)" "${PLIST_DEST}" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$(id -u)" "${PLIST_DEST}"
+for LABEL in com.agentmemory.mcp com.agentmemory.sync com.agentmemory.consolidate com.agentmemory.archive; do
+  PLIST_FILE="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+  launchctl bootout "gui/$(id -u)" "${PLIST_FILE}" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$(id -u)" "${PLIST_FILE}"
+done
 
 echo ""
 echo "Setup complete! Next steps:"

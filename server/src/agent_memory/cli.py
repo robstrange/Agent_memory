@@ -151,6 +151,68 @@ def _cmd_generate_tokens() -> int:
     return 0
 
 
+def _cmd_sync(repo_path: Path, no_push: bool, dry_run: bool) -> int:
+    from .sync import sync_repo
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    res = sync_repo(config, push_ahead=not no_push, dry_run=dry_run)
+    print(
+        f"Sync: pulled={res.pulled} | pushed={res.pushed} | "
+        f"indexed={res.indexed} | skipped={res.skipped} | deleted={res.deleted} | "
+        f"backend={res.vec_backend}"
+    )
+    if res.warning:
+        print(f"WARNING: {res.warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_consolidate(
+    repo_path: Path,
+    dry_run: bool,
+    no_git: bool,
+    model: str | None,
+) -> int:
+    from .consolidator import run_consolidation
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    if model:
+        config = replace(config, consolidation_model=model)
+    res = run_consolidation(config, dry_run=dry_run, git_sync=not no_git)
+    print(
+        f"Consolidation [{res.status}] run_id={res.run_id} model={res.model} | "
+        f"inbox={res.inbox_processed}/{res.inbox_found} (skipped_pending_pr={res.skipped_pending_pr}) | "
+        f"lane_a={res.lane_a_actions} (commit={res.lane_a_commit}) | "
+        f"lane_b={res.lane_b_actions} (branch={res.lane_b_branch}, pr={res.lane_b_pr_url})"
+    )
+    if res.error:
+        print(f"ERROR: {res.error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_archive(
+    repo_path: Path,
+    days: int | None,
+    dry_run: bool,
+    no_git: bool,
+) -> int:
+    from .archiver import archive_old_transcripts
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    res = archive_old_transcripts(
+        config,
+        retention_days=days,
+        dry_run=dry_run,
+        git_sync=not no_git,
+    )
+    print(
+        f"Archive (dry_run={res.dry_run}): scanned={res.scanned} | archived={res.archived} | "
+        f"skipped_recent={res.skipped_recent} | skipped_already_archived={res.skipped_already_archived} | "
+        f"commit={res.commit_sha}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-memory",
@@ -192,6 +254,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("generate-tokens", help="Generate fresh scoped Bearer tokens for .env.")
 
+    p_sync = sub.add_parser("sync", help="Pull merged origin/main changes and incrementally re-index.")
+    p_sync.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_sync.add_argument("--no-push", action="store_true", help="Do not push ahead local commits")
+    p_sync.add_argument("--dry-run", action="store_true", help="Inspect without mutating git or index")
+
+    p_cons = sub.add_parser("consolidate", help="Run Gemini nightly consolidation (Lane A + Lane B PRs).")
+    p_cons.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_cons.add_argument("--dry-run", action="store_true", help="Plan and classify without writing files or git")
+    p_cons.add_argument("--no-git", action="store_true", help="Disable git commits, pushes, and PR creation")
+    p_cons.add_argument("--model", default=None, help="Override Gemini consolidation model")
+
+    p_arch = sub.add_parser("archive", help="Move transcripts older than retention window to cold archive.")
+    p_arch.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_arch.add_argument("--days", type=int, default=None, help="Override retention days (default: 90)")
+    p_arch.add_argument("--dry-run", action="store_true", help="Report eligible files without moving them")
+    p_arch.add_argument("--no-git", action="store_true", help="Disable git commit and push")
+
     return parser
 
 
@@ -213,6 +292,22 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_serve(Path(args.repo), host=args.host, port=args.port)
     if args.command == "generate-tokens":
         return _cmd_generate_tokens()
+    if args.command == "sync":
+        return _cmd_sync(Path(args.repo), no_push=bool(args.no_push), dry_run=bool(args.dry_run))
+    if args.command == "consolidate":
+        return _cmd_consolidate(
+            Path(args.repo),
+            dry_run=bool(args.dry_run),
+            no_git=bool(args.no_git),
+            model=args.model,
+        )
+    if args.command == "archive":
+        return _cmd_archive(
+            Path(args.repo),
+            days=args.days,
+            dry_run=bool(args.dry_run),
+            no_git=bool(args.no_git),
+        )
 
     parser.print_help()
     return 2

@@ -53,9 +53,26 @@ class MemoryConfig:
     gemini_api_key: str = ""
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
+    consolidation_model: str = "gemini-3.5-flash"
+    transcript_retention_days: int = 90
     mcp_token_work: str = ""
     mcp_token_personal: str = ""
     mcp_token_all: str = ""
+
+    @property
+    def nightly_hour_minute(self) -> tuple[int, int]:
+        """Parse nightly_time ('HH:MM') into (hour, minute), falling back to (2, 0)."""
+        raw = (self.nightly_time or "").strip()
+        if ":" in raw:
+            parts = raw.split(":", 1)
+            try:
+                hour = int(parts[0])
+                minute = int(parts[1])
+                if 0 <= hour <= 23 and 0 <= minute <= 59:
+                    return hour, minute
+            except ValueError:
+                pass
+        return 2, 0
 
     @property
     def index_db_path(self) -> Path:
@@ -96,6 +113,8 @@ class MemoryConfig:
             gemini_api_key=get("GEMINI_API_KEY", ""),
             embedding_model=get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
             embedding_dim=int(get("GEMINI_EMBEDDING_DIM", "768")),
+            consolidation_model=get("GEMINI_CONSOLIDATION_MODEL", "gemini-3.5-flash"),
+            transcript_retention_days=int(get("AGENT_MEMORY_TRANSCRIPT_RETENTION_DAYS", "90")),
             mcp_token_work=get("MCP_TOKEN_WORK", ""),
             mcp_token_personal=get("MCP_TOKEN_PERSONAL", ""),
             mcp_token_all=get("MCP_TOKEN_ALL", ""),
