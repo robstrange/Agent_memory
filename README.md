@@ -33,11 +33,15 @@ PYTHONPATH=server/src python3 -m agent_memory.cli search "tailscale" --scope all
 PYTHONPATH=server/src python3 -m agent_memory.cli sync .
 PYTHONPATH=server/src python3 -m agent_memory.cli consolidate . --dry-run
 PYTHONPATH=server/src python3 -m agent_memory.cli archive . --dry-run
+PYTHONPATH=server/src python3 -m agent_memory.cli gdrive-sync . --dry-run
+python3 scripts/setup_client.py --client all --scope work --verify
 ```
+
+See [docs/CLIENT_ONBOARDING.md](docs/CLIENT_ONBOARDING.md) for desktop MCP onboarding, Hermes setup, Google Drive OAuth (`gdrive-auth`), and Gemini Gems mobile capture instructions.
 
 ## Mac Mini Setup (`tailscale serve` + `launchd`)
 
-On your Mac Mini inside `"/Users/robai/Documents/Agent Memory"` (`setup-mac-mini.sh` installs and bootstraps `com.agentmemory.mcp`, `com.agentmemory.sync` every 10 min, `com.agentmemory.consolidate` nightly at `02:00`, and `com.agentmemory.archive` Sundays at `03:00`):
+On your Mac Mini inside `"/Users/robai/Documents/Agent Memory"` (`setup-mac-mini.sh` installs and bootstraps `com.agentmemory.mcp`, `com.agentmemory.sync` every 10 min, `com.agentmemory.gdrive` every 15 min, `com.agentmemory.consolidate` nightly at `02:00`, and `com.agentmemory.archive` Sundays at `03:00`):
 
 ```bash
 cd "/Users/robai/Documents/Agent Memory"

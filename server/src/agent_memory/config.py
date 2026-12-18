@@ -58,6 +58,9 @@ class MemoryConfig:
     mcp_token_work: str = ""
     mcp_token_personal: str = ""
     mcp_token_all: str = ""
+    gdrive_root_folder: str = "Agent Memory"
+    gdrive_client_secret_path: Path | None = None
+    gdrive_token_path: Path | None = None
 
     @property
     def nightly_hour_minute(self) -> tuple[int, int]:
@@ -82,6 +85,14 @@ class MemoryConfig:
     def lock_path(self) -> Path:
         return self.state_dir / "repo.lock"
 
+    @property
+    def resolved_gdrive_client_secret_path(self) -> Path:
+        return self.gdrive_client_secret_path or (self.state_dir / "gdrive-client-secret.json")
+
+    @property
+    def resolved_gdrive_token_path(self) -> Path:
+        return self.gdrive_token_path or (self.state_dir / "gdrive-token.json")
+
     @classmethod
     def from_env(cls, repo_dir: Path | None = None) -> "MemoryConfig":
         """Load configuration from .env (if present) and process environment."""
@@ -98,6 +109,8 @@ class MemoryConfig:
             return default
 
         resolved_repo = Path(get("AGENT_MEMORY_REPO_DIR", str(base_repo))).expanduser()
+        raw_secret = get("AGENT_MEMORY_GDRIVE_CLIENT_SECRET", "")
+        raw_token = get("AGENT_MEMORY_GDRIVE_TOKEN", "")
         return cls(
             repo_dir=resolved_repo,
             state_dir=Path(
@@ -118,4 +131,7 @@ class MemoryConfig:
             mcp_token_work=get("MCP_TOKEN_WORK", ""),
             mcp_token_personal=get("MCP_TOKEN_PERSONAL", ""),
             mcp_token_all=get("MCP_TOKEN_ALL", ""),
+            gdrive_root_folder=get("AGENT_MEMORY_GDRIVE_ROOT_FOLDER", "Agent Memory"),
+            gdrive_client_secret_path=Path(raw_secret).expanduser() if raw_secret else None,
+            gdrive_token_path=Path(raw_token).expanduser() if raw_token else None,
         )

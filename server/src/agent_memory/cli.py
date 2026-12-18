@@ -213,6 +213,58 @@ def _cmd_archive(
     return 0
 
 
+def _cmd_gdrive_auth(repo_path: Path, port: int) -> int:
+    from .gdrive_sync import DriveSyncError, authenticate_gdrive
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    try:
+        email = authenticate_gdrive(config, port=port)
+    except DriveSyncError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"Authenticated Google Drive as {email}. Saved OAuth token (chmod 600) at: "
+        f"{config.resolved_gdrive_token_path}"
+    )
+    return 0
+
+
+def _cmd_gdrive_sync(
+    repo_path: Path,
+    dry_run: bool,
+    no_git: bool,
+    hot_only: bool,
+    inbox_only: bool,
+) -> int:
+    from .gdrive_sync import DriveSyncError, sync_gdrive
+
+    if hot_only and inbox_only:
+        print("ERROR: --hot-only and --inbox-only cannot be combined.", file=sys.stderr)
+        return 2
+
+    config = MemoryConfig.from_env(repo_dir=repo_path.resolve())
+    try:
+        res = sync_gdrive(
+            config,
+            dry_run=dry_run,
+            git_sync=not no_git,
+            sync_hot=not inbox_only,
+            sweep_inbox=not hot_only,
+        )
+    except DriveSyncError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"GDrive [{res.status}] account={res.account} | "
+        f"hot(uploaded={res.hot_uploaded}, skipped={res.hot_skipped}, removed={res.hot_removed}) | "
+        f"inbox_swept={res.inbox_swept} | commit={res.commit_sha}"
+    )
+    if res.message:
+        print(f"NOTE: {res.message}")
+    return 1 if res.status == "error" else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-memory",
@@ -271,6 +323,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_arch.add_argument("--dry-run", action="store_true", help="Report eligible files without moving them")
     p_arch.add_argument("--no-git", action="store_true", help="Disable git commit and push")
 
+    p_gauth = sub.add_parser("gdrive-auth", help="Authenticate Google Drive OAuth for the configured account.")
+    p_gauth.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_gauth.add_argument("--port", type=int, default=0, help="Local OAuth callback port (default: ephemeral)")
+
+    p_gsync = sub.add_parser("gdrive-sync", help="Mirror Hot-layer docs to Google Drive and sweep Drive Inbox.")
+    p_gsync.add_argument("repo", nargs="?", default=".", help="Path to memory repository (default: .)")
+    p_gsync.add_argument("--dry-run", action="store_true", help="Report planned Drive sync/sweep without mutating")
+    p_gsync.add_argument("--no-git", action="store_true", help="Disable git commit and push after inbox sweep")
+    p_gsync.add_argument("--hot-only", action="store_true", help="Only mirror Hot-layer docs to Drive")
+    p_gsync.add_argument("--inbox-only", action="store_true", help="Only sweep Agent Memory/Inbox/ from Drive")
+
     return parser
 
 
@@ -307,6 +370,16 @@ def main(argv: list[str] | None = None) -> int:
             days=args.days,
             dry_run=bool(args.dry_run),
             no_git=bool(args.no_git),
+        )
+    if args.command == "gdrive-auth":
+        return _cmd_gdrive_auth(Path(args.repo), port=int(args.port))
+    if args.command == "gdrive-sync":
+        return _cmd_gdrive_sync(
+            Path(args.repo),
+            dry_run=bool(args.dry_run),
+            no_git=bool(args.no_git),
+            hot_only=bool(args.hot_only),
+            inbox_only=bool(args.inbox_only),
         )
 
     parser.print_help()

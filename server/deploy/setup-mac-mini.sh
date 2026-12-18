@@ -47,6 +47,9 @@ defaults = {
     "AGENT_MEMORY_ARCHIVE_DIR": archive_dir,
     "AGENT_MEMORY_NIGHTLY_TIME": "02:00",
     "AGENT_MEMORY_GOOGLE_ACCOUNT": "robstrange@gmail.com",
+    "AGENT_MEMORY_GDRIVE_ROOT_FOLDER": "Agent Memory",
+    "AGENT_MEMORY_GDRIVE_CLIENT_SECRET": f"{state_dir}/gdrive-client-secret.json",
+    "AGENT_MEMORY_GDRIVE_TOKEN": f"{state_dir}/gdrive-token.json",
     "GEMINI_CONSOLIDATION_MODEL": "gemini-3.5-flash",
     "AGENT_MEMORY_TRANSCRIPT_RETENTION_DAYS": "90",
     "MCP_TOKEN_WORK": fresh_tokens["MCP_TOKEN_WORK"],
@@ -117,6 +120,7 @@ templates = [
     ("com.agentmemory.sync.plist.template", "com.agentmemory.sync.plist"),
     ("com.agentmemory.consolidate.plist.template", "com.agentmemory.consolidate.plist"),
     ("com.agentmemory.archive.plist.template", "com.agentmemory.archive.plist"),
+    ("com.agentmemory.gdrive.plist.template", "com.agentmemory.gdrive.plist"),
 ]
 
 for src_name, dest_name in templates:
@@ -131,7 +135,7 @@ for src_name, dest_name in templates:
     (Path(launch_dir) / dest_name).write_text(content, encoding="utf-8")
 PYEOF
 
-for LABEL in com.agentmemory.mcp com.agentmemory.sync com.agentmemory.consolidate com.agentmemory.archive; do
+for LABEL in com.agentmemory.mcp com.agentmemory.sync com.agentmemory.consolidate com.agentmemory.archive com.agentmemory.gdrive; do
   PLIST_FILE="${HOME}/Library/LaunchAgents/${LABEL}.plist"
   launchctl bootout "gui/$(id -u)" "${PLIST_FILE}" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(id -u)" "${PLIST_FILE}"
